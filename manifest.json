@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "Explore Temps for Google Flights",
+  "version": "1.2.0",
+  "description": "Shows average monthly temperatures next to destinations in Google Flights Explore.",
+  "permissions": ["storage"],
+  "host_permissions": [
+    "https://geocoding-api.open-meteo.com/*",
+    "https://archive-api.open-meteo.com/*"
+  ],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["https://www.google.com/travel/*", "https://www.google.co.uk/travel/*"],
+      "js": ["content.js"],
+      "css": ["content.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}

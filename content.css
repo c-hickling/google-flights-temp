@@ -1,0 +1,64 @@
+.et-badge {
+  display: inline-block;
+  margin: 0 0 0 6px;
+  padding: 0 7px;
+  border-radius: 9px;
+  font: 600 12px/18px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: #fff;
+  vertical-align: middle;
+  white-space: nowrap;
+  cursor: help;
+}
+.et-cold { background: #3b6fd6; }
+.et-cool { background: #2f9bb8; }
+.et-mild { background: #3c9a5f; }
+.et-warm { background: #e08a1e; }
+.et-hot  { background: #d2402f; }
+.et-loading, .et-none { background: #8a8f98; }
+
+#et-panel {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  z-index: 2147483000;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  max-width: 260px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #fff;
+  color: #202124;
+  box-shadow: 0 2px 10px rgba(0,0,0,.25);
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+#et-panel[hidden] { display: none; }
+#et-panel select, #et-panel button {
+  font: inherit;
+  padding: 2px 6px;
+  border: 1px solid #c4c7cc;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+#et-panel :focus-visible { outline: 2px solid #1a73e8; outline-offset: 1px; }
+#et-status { flex-basis: 100%; font-size: 12px; opacity: .75; }
+
+@media (prefers-color-scheme: dark) {
+  #et-panel { background: #2d2e31; color: #e8eaed; }
+  #et-panel select, #et-panel button { border-color: #5f6368; }
+  #et-panel select option { background: #2d2e31; }
+}
+
+/* Chip next to the price on each map label */
+.et-badge.et-pin {
+  display: inline-block;
+  margin: 0 0 0 5px;
+  padding: 0 5px;
+  font-size: 11px;
+  line-height: 16px;
+  vertical-align: 1px;
+  pointer-events: none;
+}
