@@ -9,12 +9,33 @@
   const cache = new Map();      // city -> climate data
   const pending = new Set();
   const cityMonth = new Map();  // city -> month taken from its list card's dates
-  const prefs = { month: "auto", unit: "C" };
-  let searchMonth = null, panel, statusEl;
+  const prefs = { month: "auto", unit: "C", bigmac: true };
+  let searchMonth = null, panel, statusEl, bigMac = null, bigMacAsked = false;
+
+  // Geocoder country code (ISO 2) -> Big Mac index code (ISO 3, or EUZ for the euro area).
+  const ISO3 = {
+    AE:"ARE", AR:"ARG", AU:"AUS", AZ:"AZE", BH:"BHR", BR:"BRA", CA:"CAN", CH:"CHE", CL:"CHL", CN:"CHN",
+    CO:"COL", CR:"CRI", CZ:"CZE", DK:"DNK", EG:"EGY", GB:"GBR", GT:"GTM", HK:"HKG", HN:"HND", HU:"HUN",
+    ID:"IDN", IN:"IND", IL:"ISR", JO:"JOR", JP:"JPN", KR:"KOR", KW:"KWT", LB:"LBN", LK:"LKA", MD:"MDA",
+    MX:"MEX", MY:"MYS", NI:"NIC", NO:"NOR", NZ:"NZL", OM:"OMN", PK:"PAK", PE:"PER", PH:"PHL", PL:"POL",
+    QA:"QAT", RO:"ROU", SA:"SAU", SG:"SGP", SE:"SWE", TH:"THA", TR:"TUR", TW:"TWN", UA:"UKR", UY:"URY",
+    US:"USA", VE:"VEN", VN:"VNM", ZA:"ZAF"
+  };
+  const EURO = "AT BE BG CY DE EE ES FI FR GR HR IE IT LT LU LV MT NL PT SI SK AD MC SM VA ME XK".split(" ");
+  const EURO_NAMES = /^(austria|belgium|bulgaria|cyprus|germany|estonia|spain|finland|france|greece|croatia|ireland|italy|lithuania|luxembourg|latvia|malta|netherlands|the netherlands|portugal|slovenia|slovakia|andorra|monaco|san marino|vatican city|montenegro|kosovo)$/i;
+  const NAME_ALIASES = { "united kingdom": "GBR", "czechia": "CZE", "türkiye": "TUR", "korea": "KOR",
+    "republic of korea": "KOR", "united arab emirates": "ARE", "moldova": "MDA", "hong kong sar": "HKG" };
 
   const isExplore = () => location.pathname.startsWith("/travel/explore");
   const fmt = c => prefs.unit === "F" ? Math.round(c * 9 / 5 + 32) : Math.round(c);
-  const lines = el => (el.innerText || "").split("\n").map(s => s.trim()).filter(Boolean);
+  const OURS = ".et-badge, .et-bm";
+  // Text of an element without our own chips, so they never confuse the next scan.
+  function ownText(el) {
+    let t = el.innerText || "";
+    el.querySelectorAll(OURS).forEach(b => { if (b.textContent) t = t.replace(b.textContent, ""); });
+    return t;
+  }
+  const lines = el => ownText(el).split("\n").map(s => s.trim()).filter(Boolean);
 
   function monthIndex(text) {
     const m = text && text.match(MONTH_RE);
@@ -77,9 +98,52 @@
       d.months.map((x, i) => `${MONTHS[i]}  ${x ? fmt(x.hi) + "° / " + fmt(x.lo) + "°" : "–"}`).join("\n");
   }
 
-  const repaintAll = () => document.querySelectorAll(".et-badge[data-city]").forEach(paint);
+  function bigMacFor(d) {
+    if (!bigMac || bigMac.error || !d || d.error) return null;
+    const cc = (d.country_code || "").toUpperCase(), name = (d.country || "").trim().toLowerCase();
+    let iso = ISO3[cc] || (EURO.includes(cc) ? "EUZ" : null);
+    if (!iso && name) {
+      iso = NAME_ALIASES[name] || (EURO_NAMES.test(name) ? "EUZ" : null) ||
+        Object.keys(bigMac).find(k => bigMac[k].name.toLowerCase() === name);
+    }
+    return iso ? bigMac[iso] || null : null;
+  }
+
+  function paintBm(badge) {
+    const pin = badge.dataset.kind === "pin";
+    badge.className = "et-bm" + (pin ? " et-pin" : "");
+    badge.hidden = !prefs.bigmac;
+    if (!prefs.bigmac) return;
+    const d = cache.get(badge.dataset.city);
+    if (!d || !bigMac) { badge.hidden = true; return; }
+    const b = bigMacFor(d);
+    if (!b) { badge.hidden = true; return; }
+    const pct = Math.round(b.vsUsd * 100);
+    badge.classList.add(pct <= -25 ? "et-bm-cheap" : pct >= 10 ? "et-bm-dear" : "et-bm-mid");
+    badge.textContent = `🍔 $${b.usd.toFixed(pin ? 1 : 2)}`;
+    const [y, mo] = b.date.split("-");
+    const local = b.currency === "USD" ? "" :
+      ` (${b.local.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${b.currency})`;
+    badge.title = `Big Mac index: ${b.name}, ${MONTHS[+mo - 1]} ${y} (The Economist)\n` +
+      `Big Mac costs $${b.usd.toFixed(2)}${local}\n` +
+      (b.currency === "USD" ? "US benchmark" :
+        `${Math.abs(pct)}% ${pct < 0 ? "cheaper" : "dearer"} than in the US (currency ${pct < 0 ? "under" : "over"}valued)`);
+  }
+
+  const paintAny = b => (b.classList.contains("et-badge") ? paint : paintBm)(b);
+  const repaintAll = () => document.querySelectorAll(".et-badge[data-city], .et-bm[data-city]").forEach(paintAny);
   const paintCity = city =>
-    document.querySelectorAll(`.et-badge[data-city="${CSS.escape(city)}"]`).forEach(paint);
+    document.querySelectorAll(`.et-badge[data-city="${CSS.escape(city)}"], .et-bm[data-city="${CSS.escape(city)}"]`).forEach(paintAny);
+
+  function requestBigMac() {
+    if (bigMacAsked) return;
+    bigMacAsked = true;
+    chrome.runtime.sendMessage({ type: "bigmac" }, res => {
+      bigMac = res || { error: "No response" };
+      if (bigMac.error) setTimeout(() => { bigMacAsked = false; requestBigMac(); }, 60000);
+      document.querySelectorAll(".et-bm[data-city]").forEach(paintBm);
+    });
+  }
 
   const attempts = new Map();
   function request(city) {
@@ -105,33 +169,41 @@
     return b;
   }
 
+  // Temperature chip, then the Big Mac chip right after it.
+  function addBadges(city, kind, place, cardMonth) {
+    const temp = makeBadge(city, kind), bm = makeBadge(city, kind);
+    if (cardMonth !== undefined) temp.dataset.cardMonth = cardMonth;
+    place(temp);
+    temp.insertAdjacentElement("afterend", bm);
+    paint(temp);
+    paintBm(bm);
+    request(city);
+    requestBigMac();
+  }
+
   // ---- List of destinations ----
   function scanList() {
     let changed = false;
     document.querySelectorAll('li, [role="listitem"]').forEach(el => {
       if (el.querySelector('li, [role="listitem"]') || el.closest("#et-panel") || el.closest(MAP_SEL)) return;
-      const text = el.innerText || "";
-      if (!PRICE_RE.test(text)) return;
+      if (!PRICE_RE.test(ownText(el))) return;
       const ls = lines(el).filter(l => !/^[\d–-]+°/.test(l));
       if (ls.length < 2 || ls.length > 12) return;
       const city = ls[0];
       if (!CITY_RE.test(city)) return;
       const cm = monthIndex(ls.slice(1).join(" "));
       const key = city + "|" + (cm ?? "");
-      if (el.dataset.etKey === key) return;
+      if (el.dataset.etKey === key && el.querySelector('.et-badge[data-kind="list"]')) return;
 
       el.dataset.etKey = key;
       if (cm != null && cityMonth.get(city) !== cm) { cityMonth.set(city, cm); changed = true; }
-      el.querySelectorAll(".et-badge").forEach(b => b.remove());
-      const badge = makeBadge(city, "list");
-      badge.dataset.cardMonth = cm ?? "";
+      el.querySelectorAll(OURS).forEach(b => b.remove());
       let label = null;
       el.querySelectorAll("*").forEach(n => {
         if (!label && n.children.length === 0 && n.textContent.trim() === city) label = n;
       });
-      label ? label.insertAdjacentElement("afterend", badge) : el.appendChild(badge);
-      paint(badge);
-      request(city);
+      addBadges(city, "list",
+        b => label ? label.insertAdjacentElement("afterend", b) : el.appendChild(b), cm ?? "");
     });
     return changed;
   }
@@ -144,7 +216,7 @@
       if (CITY_RE.test(first)) return first;
     }
     const tc = el.textContent;
-    if (!tc || tc.length > 60 || !/\d/.test(tc)) return null;
+    if (!tc || tc.length > 90 || !/\d/.test(tc)) return null;
     const ls = lines(el).filter(l => !/^[\d–-]+°$/.test(l));
     if (ls.length < 2 || ls.length > 3) return null;
     const city = ls.find(l => CITY_RE.test(l) && !PRICE_LINE.test(l));
@@ -155,21 +227,19 @@
     document.querySelectorAll(MAP_SEL).forEach(map => {
       const cands = [];
       map.querySelectorAll("div, span, button, a").forEach(el => {
-        if (el.closest(".et-badge")) return;
+        if (el.closest(OURS)) return;
         const city = pinCity(el);
         if (city) cands.push([el, city]);
       });
       cands.forEach(([el, city]) => {
         if (cands.some(([o]) => o !== el && el.contains(o))) return; // keep innermost
-        if (el.dataset.etCity === city) return;
+        if (el.dataset.etCity === city && el.querySelector('.et-badge[data-kind="pin"]')) return;
         el.dataset.etCity = city;
-        el.querySelectorAll(".et-badge").forEach(b => b.remove());
-        const badge = makeBadge(city, "pin");
+        el.querySelectorAll(OURS).forEach(b => b.remove());
         const priceLeaf = [...el.querySelectorAll("*")].find(n =>
           n.children.length === 0 && PRICE_LINE.test(n.textContent.trim()));
-        priceLeaf ? priceLeaf.insertAdjacentElement("afterend", badge) : el.appendChild(badge);
-        paint(badge);
-        request(city);
+        addBadges(city, "pin",
+          b => priceLeaf ? priceLeaf.insertAdjacentElement("afterend", b) : el.appendChild(b));
       });
     });
   }
@@ -214,6 +284,7 @@
         </select>
       </label>
       <button id="et-unit" type="button" aria-label="Switch temperature unit"></button>
+      <label><input type="checkbox" id="et-bigmac"> 🍔 Big Mac index</label>
       <div id="et-status"></div>`;
     document.body.appendChild(panel);
     statusEl = panel.querySelector("#et-status");
@@ -222,6 +293,11 @@
     unit.textContent = "°" + prefs.unit;
     sel.addEventListener("change", () => {
       prefs.month = sel.value === "auto" ? "auto" : +sel.value; save(); repaintAll(); setStatus();
+    });
+    const bmBox = panel.querySelector("#et-bigmac");
+    bmBox.checked = prefs.bigmac;
+    bmBox.addEventListener("change", () => {
+      prefs.bigmac = bmBox.checked; save(); document.querySelectorAll(".et-bm[data-city]").forEach(paintBm);
     });
     unit.addEventListener("click", () => {
       prefs.unit = prefs.unit === "C" ? "F" : "C"; unit.textContent = "°" + prefs.unit; save(); repaintAll();
